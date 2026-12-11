@@ -1,0 +1,98 @@
+// Grafana Alloy — swarm log shipper (replaces promtail, which is in
+// maintenance mode; Alloy is its designated successor). Auto-discovers all
+// swarm services via the Docker API and ships to Loki.
+//
+// Label scheme is IDENTICAL to the old promtail/config.yaml:
+//   service (swarm service name) / container / task / swarm_node / stream,
+//   job="docker", plus the JSON `level` label extraction.
+// Existing Loki queries and dashboards keep matching both historical and
+// new data.
+
+discovery.docker "swarm" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+discovery.relabel "swarm" {
+  targets = discovery.docker.swarm.targets
+
+  // Swarm service name -> "service" label
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_swarm_service_name"]
+    regex         = "(.+)"
+    target_label  = "service"
+  }
+
+  // Container name (includes task slot: "my_service.1.abc123")
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/?(.*)"
+    target_label  = "container"
+  }
+
+  // Standalone containers: container name as "service" when there is no
+  // swarm service name (service label is empty)
+  rule {
+    source_labels = ["service", "__meta_docker_container_name"]
+    regex         = "^$;/(.+)"
+    target_label  = "service"
+  }
+
+  // Swarm node ID
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_swarm_node_id"]
+    target_label  = "swarm_node"
+  }
+
+  // stdout vs stderr
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+
+  // Task name (includes slot)
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_swarm_task_name"]
+    target_label  = "task"
+  }
+
+  // Promtail set job="docker" from its job_name — keep that label so
+  // historical and new streams match the same selectors.
+  rule {
+    target_label = "job"
+    replacement  = "docker"
+  }
+}
+
+loki.process "parse" {
+  // Attempt to parse structured JSON logs and lift `level` to a label,
+  // exactly like the promtail pipeline did.
+  stage.json {
+    expressions = {
+      level   = "level",
+      msg     = "msg",
+      message = "message",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.source.docker "swarm" {
+  host           = "unix:///var/run/docker.sock"
+  targets        = discovery.relabel.swarm.output
+  positions_file = "/tmp/positions.yaml"
+  forward_to     = [loki.process.parse.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

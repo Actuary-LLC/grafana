@@ -9,14 +9,14 @@ volumes:
     driver: local
   loki-compactor:
     driver: local
-  promtail-positions:
+  alloy-positions:
     driver: local
 
 configs:
   loki-config:
     file: ./loki/config.yaml
-  promtail-config:
-    file: ./promtail/config.yaml
+  alloy-config:
+    file: ./alloy/config.alloy
 
 services:
   # ── Loki ──────────────────────────────────────────────────────────
@@ -38,18 +38,28 @@ services:
       placement:
         constraints:
           - node.role == manager
-  # ── Promtail ─────────────────────────────────────────────────────
-  #   Runs on every node, auto-discovers all swarm services
-  promtail:
-    image: grafana/promtail:3.1.0
-    command: -config.file=/etc/promtail/config.yml
+
+  # ── Alloy ─────────────────────────────────────────────────────────
+  #   Replaces promtail (maintenance mode; Alloy is its successor). Runs on
+  #   every node, auto-discovers all swarm services via the Docker API and
+  #   ships to http://loki:3100. Same label scheme as the old promtail config
+  #   (see alloy/config.alloy) — existing Loki queries keep working.
+  #   Metrics on :12345 — scraped by Actuary-LLC/prom.
+  alloy:
+    image: grafana/alloy:v1.17.0
+    command:
+      - run
+      - --storage.path=/var/lib/alloy
+      - --server.http.listen-addr=0.0.0.0:12345
+      - /etc/alloy/config.alloy
     configs:
-      - source: promtail-config
-        target: /etc/promtail/config.yml
+      - source: alloy-config
+        target: /etc/alloy/config.alloy
     volumes:
+      # Alloy tails through the Docker API (loki.source.docker) — no
+      # /var/lib/docker/containers mount needed, unlike promtail.
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - promtail-positions:/tmp
+      - alloy-positions:/tmp
     networks:
       reverse-proxy:
     deploy:
