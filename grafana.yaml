@@ -9,12 +9,16 @@ volumes:
     driver: local
   loki-compactor:
     driver: local
+  promtail-positions:
+    driver: local
   alloy-positions:
     driver: local
 
 configs:
   loki-config:
     file: ./loki/config.yaml
+  promtail-config:
+    file: ./promtail/config.yaml
   alloy-config:
     file: ./alloy/config.alloy
 
@@ -38,11 +42,32 @@ services:
       placement:
         constraints:
           - node.role == manager
-  # ── Alloy ─────────────────────────────────────────────────────────
-  #   Replaces promtail (maintenance mode; Alloy is its successor). Runs on
-  #   every node, auto-discovers all swarm services via the Docker API and
-  #   ships to http://loki:3100. Same label scheme as the old promtail config
-  #   (see alloy/config.alloy). Metrics on :12345 — scraped by Actuary-LLC/prom.
+
+  # ── Promtail (legacy shipper — phasing out) ────────────────────────
+  #   Keeps shipping every service EXCEPT the ones Alloy has taken over
+  #   (its drop rule in promtail/config.yaml mirrors Alloy's allowlist in
+  #   alloy/config.alloy — keep the two lists in sync). Fully removed once
+  #   the Alloy allowlist covers all services.
+  promtail:
+    image: grafana/promtail:3.1.0
+    command: -config.file=/etc/promtail/config.yml
+    configs:
+      - source: promtail-config
+        target: /etc/promtail/config.yml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - promtail-positions:/tmp
+    networks:
+      reverse-proxy:
+    deploy:
+      mode: global
+
+  # ── Alloy (new shipper — taking over gradually) ────────────────────
+  #   Ships ONLY the services in the allowlist in alloy/config.alloy,
+  #   with the same label scheme as promtail plus shipper="alloy". Tails
+  #   via the Docker API — no /var/lib/docker/containers mount needed.
+  #   Metrics on :12345 — scraped by Actuary-LLC/prom.
   alloy:
     image: grafana/alloy:v1.17.0
     command:
@@ -54,8 +79,6 @@ services:
       - source: alloy-config
         target: /etc/alloy/config.alloy
     volumes:
-      # Alloy tails through the Docker API (loki.source.docker) — no
-      # /var/lib/docker/containers mount needed, unlike promtail.
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloy-positions:/tmp
     networks:
