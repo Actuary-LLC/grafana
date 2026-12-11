@@ -1,3 +1,6 @@
+# ⚠️ SUPERSEDED by ../alloy/config.alloy — kept only as a rollback reference
+# (promtail is in maintenance mode; grafana.yaml now deploys Grafana Alloy).
+# Delete this file once Alloy has been stable for a while.
 server:
   http_listen_port: 9080
   grpc_listen_port: 0
