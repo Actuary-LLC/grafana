@@ -1,6 +1,8 @@
-# ⚠️ SUPERSEDED by ../alloy/config.alloy — kept only as a rollback reference
-# (promtail is in maintenance mode; grafana.yaml now deploys Grafana Alloy).
-# Delete this file once Alloy has been stable for a while.
+# ⚠️ PHASED MIGRATION — being replaced by ../alloy/config.alloy (promtail is
+# in maintenance mode). During the migration, promtail still ships every
+# service EXCEPT those listed in the drop rule at the bottom of this file
+# (mirror of Alloy's allowlist — keep the two lists in sync). Delete this
+# file + the promtail service in grafana.yaml once Alloy owns everything.
 server:
   http_listen_port: 9080
   grpc_listen_port: 0
