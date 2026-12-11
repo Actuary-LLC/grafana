@@ -1,24 +1,12 @@
-// Grafana Alloy — new swarm log shipper (promtail is in maintenance mode).
+// Grafana Alloy — swarm log shipper (replaces promtail, which is in
+// maintenance mode; Alloy is its designated successor). Auto-discovers all
+// swarm services via the Docker API and ships to Loki.
 //
-// PHASED MIGRATION: Alloy ships ONLY the services in the allowlist below;
-// promtail keeps shipping everything else (its drop rule in
-// ../promtail/config.yaml mirrors this allowlist). The sets are disjoint, so
-// there are no duplicate log lines and queries never change — every line
-// keeps its promtail-era labels (service / container / task / swarm_node /
-// stream, job="docker"), plus shipper="alloy" on Alloy-shipped lines.
-//
-// Migration loop per service batch:
-//   1. add the swarm service name to the ALLOWLIST below
-//   2. add the same name to the drop rule in ../promtail/config.yaml
-//   3. PR + merge
-// To A/B one service first: add it to the allowlist but NOT the drop rule —
-// both shippers then carry it, and
-//   count by (shipper) ({job="docker", service="<name>"} |= "")
-// compares them directly (the shipper label is what makes that query work).
-//
-// When the allowlist covers every service and parity holds, delete the
-// promtail service from grafana.yaml, the promtail/ directory, and the
-// allowlist rule below (the standalone-container rule below then reactivates).
+// Label scheme is IDENTICAL to the old promtail/config.yaml:
+//   service (swarm service name) / container / task / swarm_node / stream,
+//   job="docker", plus the JSON `level` label extraction.
+// Existing Loki queries and dashboards keep matching both historical and
+// new data.
 
 discovery.docker "swarm" {
   host             = "unix:///var/run/docker.sock"
@@ -27,15 +15,6 @@ discovery.docker "swarm" {
 
 discovery.relabel "swarm" {
   targets = discovery.docker.swarm.targets
-
-  // ── MIGRATION ALLOWLIST ─────────────────────────────────────────
-  // Swarm service names Alloy owns. Keep in sync with the drop rule
-  // in ../promtail/config.yaml (same list, action: drop).
-  rule {
-    source_labels = ["__meta_docker_container_label_com_docker_swarm_service_name"]
-    regex         = "aisix_main|aisix-dashboard_main"
-    action        = "keep"
-  }
 
   // Swarm service name -> "service" label
   rule {
@@ -52,9 +31,7 @@ discovery.relabel "swarm" {
   }
 
   // Standalone containers: container name as "service" when there is no
-  // swarm service name (service label is empty). Dead rule while the
-  // allowlist exists — reactivates when the allowlist is removed at the
-  // end of the migration.
+  // swarm service name (service label is empty)
   rule {
     source_labels = ["service", "__meta_docker_container_name"]
     regex         = "^$;/(.+)"
@@ -79,17 +56,11 @@ discovery.relabel "swarm" {
     target_label  = "task"
   }
 
-  // Promtail set job="docker" from its job_name — keep that label for parity.
+  // Promtail set job="docker" from its job_name — keep that label so
+  // historical and new streams match the same selectors.
   rule {
     target_label = "job"
     replacement  = "docker"
-  }
-
-  // Which collector shipped the line (promtail's carry no shipper label).
-  // Enables A/B parity checks while both shippers run.
-  rule {
-    target_label = "shipper"
-    replacement  = "alloy"
   }
 }
 
