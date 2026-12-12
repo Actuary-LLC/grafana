@@ -86,9 +86,12 @@ loki.process "parse" {
 
 loki.source.docker "swarm" {
   host           = "unix:///var/run/docker.sock"
-  targets        = discovery.relabel.swarm.output
-  positions_file = "/tmp/positions.yaml"
-  forward_to     = [loki.process.parse.receiver]
+  targets    = discovery.relabel.swarm.output
+  # NOTE: no positions_file argument here — loki.source.docker has no such
+  # attribute (that's a loki.source.file thing). Read offsets are managed
+  # automatically in the Alloy data path (--storage.path=/var/lib/alloy),
+  # persisted via the alloy-positions volume in grafana.yaml.
+  forward_to = [loki.process.parse.receiver]
 }
 
 loki.write "default" {

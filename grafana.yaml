@@ -59,7 +59,10 @@ services:
       # Alloy tails through the Docker API (loki.source.docker) — no
       # /var/lib/docker/containers mount needed, unlike promtail.
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - alloy-positions:/tmp
+      # Alloy auto-manages its positions file under the data path set by
+      # --storage.path — persist that path so restarts resume tailing where
+      # they left off (this replaces promtail's positions file).
+      - alloy-positions:/var/lib/alloy
     networks:
       reverse-proxy:
     deploy:
