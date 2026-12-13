@@ -1,12 +1,18 @@
-// Grafana Alloy — swarm log shipper (replaces promtail, which is in
-// maintenance mode; Alloy is its designated successor). Auto-discovers all
-// swarm services via the Docker API and ships to Loki.
+// Grafana Alloy — swarm log shipper (promtail is in maintenance mode).
+// Auto-discovers all swarm services via the Docker API and ships to Loki.
 //
 // Label scheme is IDENTICAL to the old promtail/config.yaml:
 //   service (swarm service name) / container / task / swarm_node / stream,
 //   job="docker", plus the JSON `level` label extraction.
 // Existing Loki queries and dashboards keep matching both historical and
 // new data.
+//
+// Also bridges AISIX usage events: the gateway exports OTLP TRACES (see
+// Actuary-LLC/aisix observability_exporters "usage-to-alloy"); the otelcol
+// receiver + spanlogs connector below converts spans to LOG lines (span
+// attributes - incl. x-open-webui-user-* headers and gen_ai token counts -
+// travel in the line) and feeds them to the same Loki write path, so the
+// aisix-dashboard can read per-user usage from Loki like any other log.
 
 discovery.docker "swarm" {
   host             = "unix:///var/run/docker.sock"
@@ -86,12 +92,38 @@ loki.process "parse" {
 
 loki.source.docker "swarm" {
   host           = "unix:///var/run/docker.sock"
-  targets    = discovery.relabel.swarm.output
+  targets        = discovery.relabel.swarm.output
   // NOTE: no positions_file argument here - loki.source.docker has no such
   // attribute (that is a loki.source.file thing). Read offsets are managed
   // automatically in the Alloy data path (--storage.path=/var/lib/alloy),
   // persisted via the alloy-positions volume in grafana.yaml.
   forward_to = [loki.process.parse.receiver]
+}
+
+// ── AISIX usage events: OTLP traces -> Loki log lines ─────────────────
+// The gateway's exporter posts OTLP/HTTP traces to :4318/v1/traces. Span
+// attributes carry the recorded request headers (x-open-webui-user-*) and
+// the per-event token counts. NOTE: spans are TRACES - Loki ingests LOGS -
+// so spanlogs does the conversion before the shared loki.write path.
+
+otelcol.receiver.otlp "usage" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces = [otelcol.connector.spanlogs.usage.input]
+  }
+}
+
+otelcol.connector.spanlogs "usage" {
+  output {
+    logs = [otelcol.exporter.loki.usage.receiver]
+  }
+}
+
+otelcol.exporter.loki "usage" {
+  forward_to = [loki.write.default.receiver]
 }
 
 loki.write "default" {
