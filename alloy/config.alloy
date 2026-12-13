@@ -118,7 +118,11 @@ otelcol.receiver.otlp "usage" {
 
 otelcol.connector.spanlogs "usage" {
   output {
-    logs = [otelcol.exporter.loki.usage.receiver]
+    // otelcol.* components are referenced via .input - the .receiver suffix
+    // belongs to the loki.* family (correct on the forward_to line below).
+    // Using it here aborted Alloy's initial load ("field receiver does not
+    // exist"), which silently killed ALL log shipping.
+    logs = [otelcol.exporter.loki.usage.input]
   }
 }
 

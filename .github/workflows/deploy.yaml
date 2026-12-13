@@ -25,3 +25,35 @@ jobs:
             sleep 10
           fi
           docker stack deploy -c grafana.yaml grafana
+
+      - name: Wait for services to run
+        # Fail loudly if a task crash-loops: without this gate a broken Alloy
+        # config shipped silently and took log shipping down for 15+ hours.
+        # Bash builtins + docker + sleep only.
+        run: |
+          for svc in grafana_loki grafana_alloy; do
+            ok=0
+            waited=0
+            while [ "$waited" -lt 120 ]; do
+              running=0
+              for tok in $(docker service ps "$svc" --filter desired-state=running --format '{{.CurrentState}}' 2>/dev/null || true); do
+                case "$tok" in Running) running=$((running + 1)) ;; esac
+              done
+              if [ "$running" -ge 1 ]; then
+                ok=1
+                break
+              fi
+              sleep 5
+              waited=$((waited + 5))
+            done
+            if [ "$ok" != 1 ]; then
+              echo "::error::${svc} has no running task after 120s (crash-looping?)"
+              docker service ps --no-trunc "$svc" || true
+              docker service logs --tail 50 "$svc" || true
+              exit 1
+            fi
+            if [ "$svc" = "grafana_alloy" ] && [ "$running" -lt 2 ]; then
+              echo "::warning::grafana_alloy running on only ${running} node(s) - expected 2 (global mode)"
+            fi
+            echo "✅ ${svc} running (${running} task(s))"
+          done
