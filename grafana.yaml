@@ -3,6 +3,8 @@ version: "3.9"
 networks:
   reverse-proxy:
     external: true
+  docker-logs:
+    external: true
 
 volumes:
   loki-data:
